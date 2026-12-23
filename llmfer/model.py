@@ -43,13 +43,41 @@ class MLP(nn.Module):
         hidden = gate * up
         return self.down_proj(hidden)
 
+def build_rope(config,  max_positions):
+    head_dim = config.hidden_size // config.num_heads
+    steps = torch.arange(0, head_dim, 2).float()
+    speeds = 1.0 / (config.rope_theta ** (steps / head_dim))
+    positions = torch.arange(max_positions).float()
+    angles = torch.outer(positions, speeds)
+
+    return torch.cos(angles), torch.sin(angles)
+
+def apply_rope(x, cos, sin):
+    half = x.shape[-1] // 2
+    a = x[..., :half]
+    b = x[..., half:]
+
+    new_a = a * cos - b * sin
+    new_b = b * cos + a * sin
+
+    return torch.cat([new_a, new_b], dim=-1)
+
+
 if __name__ == '__main__':
     config = ModelConfig()
-    mlp = MLP(config)
+    cos, sin = build_rope(config, max_positions=100)
 
-    x = torch.randn(1, 5, config.hidden_size)
+    q = torch.randn(64)
+    k = torch.randn(64)
 
-    print("input: ", x.shape)
-    print("output:", mlp(x).shape)
+    def score(q_pos, k_pos):
+        new_q = apply_rope(q, cos[q_pos], sin[q_pos])
+        new_k = apply_rope(k, cos[k_pos], sin[k_pos])
+        return (new_q @ new_k).item()
+
+    print("positions 2 and 5:  ", score(2, 5))
+    print("positions 10 and 13:", score(10, 13))
+    print("positions 2 and 50: ", score(2, 50))
+
 
 
