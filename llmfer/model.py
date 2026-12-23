@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+import torch.nn.functional as F
+
 import torch
 from torch import nn
 
@@ -28,8 +30,26 @@ class RMSNorm(nn.Module):
 
         return x * self.weight
 
+class MLP(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.gate_proj = nn.Linear(config.hidden_size, config.intermediate_size, bias=False)
+        self.up_proj = nn.Linear(config.hidden_size, config.intermediate_size, bias=False)
+        self.down_proj = nn.Linear(config.intermediate_size, config.hidden_size, bias=False)
+
+    def forward(self, x):
+        gate = F.silu(self.gate_proj(x))
+        up = self.up_proj(x)
+        hidden = gate * up
+        return self.down_proj(hidden)
 
 if __name__ == '__main__':
-    norm = RMSNorm(2, 1e-5)
-    x = torch.tensor([[5.0, 8.0]])
-    print(norm(x))
+    config = ModelConfig()
+    mlp = MLP(config)
+
+    x = torch.randn(1, 5, config.hidden_size)
+
+    print("input: ", x.shape)
+    print("output:", mlp(x).shape)
+
+
