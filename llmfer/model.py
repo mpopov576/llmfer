@@ -87,7 +87,7 @@ class Attention(nn.Module):
         self.v_proj = nn.Linear(config.hidden_size, self.num_kv_heads * self.head_dim, bias=False)
         self.o_proj = nn.Linear(self.num_heads * self.head_dim, config.hidden_size, bias=False)
 
-    def forward(self, x):
+    def forward(self, x, cos, sin):
         batch, seq_len, hidden_size = x.shape
 
         q = self.q_proj(x)
@@ -102,13 +102,35 @@ class Attention(nn.Module):
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
 
-        print(q.shape, k.shape, v.shape)
+        q = apply_rope(q, cos[:seq_len], sin[:seq_len])
+        k = apply_rope(k, cos[:seq_len], sin[:seq_len])
+
+        group_size = self.num_heads // self.num_kv_heads
+        k = k.repeat_interleave(group_size, dim=1)
+        v = v.repeat_interleave(group_size, dim=1)
+
+        out = attend(q, k, v)
+
+        out = out.transpose(1, 2)
+        out = out.reshape(batch, seq_len, hidden_size)
+
+        return self.o_proj(out)
 
 if __name__ == '__main__':
     config = ModelConfig()
+    cos, sin = build_rope(config, max_positions=100)
     attention = Attention(config)
+
     x = torch.randn(1, 5, config.hidden_size)
-    attention(x)
+    out = attention(x, cos, sin)
+    print("shape:", out.shape)
+
+    changed = x.clone()
+    changed[0, 4] = torch.randn(config.hidden_size)
+    new_out = attention(changed, cos, sin)
+
+    print("tokens 0-3 same:", torch.allclose(out[0, :4], new_out[0, :4], atol=1e-5))
+    print("token 4 same:", torch.allclose(out[0, 4], new_out[0, 4], atol=1e-5))
 
 
 
