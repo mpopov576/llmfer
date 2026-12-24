@@ -116,10 +116,25 @@ class Attention(nn.Module):
 
         return self.o_proj(out)
 
+class Block(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.input_layernorm = RMSNorm(config.hidden_size, config.norm_eps)
+        self.self_attn = Attention(config)
+        self.post_attention_layernorm = RMSNorm(config.hidden_size, config.norm_eps)
+        self.mlp = MLP(config)
+
+    def forward(self, x, cos, sin):
+        x = x + self.self_attn(self.input_layernorm(x), cos, sin)
+        x = x + self.mlp(self.post_attention_layernorm(x))
+
+        return x
+
+
 if __name__ == '__main__':
     config = ModelConfig()
     cos, sin = build_rope(config, max_positions=100)
-    attention = Attention(config)
+    attention = Block(config)
 
     x = torch.randn(1, 5, config.hidden_size)
     out = attention(x, cos, sin)
