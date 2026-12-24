@@ -16,6 +16,7 @@ class ModelConfig:
     num_kv_heads: int = 3
     norm_eps: float = 1e-5
     rope_theta: float = 100000.0
+    max_positions: int = 8192
 
 
 class RMSNorm(nn.Module):
@@ -130,22 +131,38 @@ class Block(nn.Module):
 
         return x
 
+class Model(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.embed_tokens = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.layers = nn.ModuleList([Block(config) for _ in range(config.num_layers)])
+        self.norm = RMSNorm(config.hidden_size, config.norm_eps)
+
+        cos, sin = build_rope(config, config.max_positions)
+        self.register_buffer('cos', cos, persistent=False)
+        self.register_buffer('sin', sin, persistent=False)
+
+    def forward(self, token_ids):
+        x = self.embed_tokens(token_ids)
+
+        for layer in self.layers:
+            x = layer(x, self.cos, self.sin)
+
+        x = self.norm(x)
+
+        return x @ self.embed_tokens.weight.T
+
 
 if __name__ == '__main__':
     config = ModelConfig()
-    cos, sin = build_rope(config, max_positions=100)
-    attention = Block(config)
+    model = Model(config)
 
-    x = torch.randn(1, 5, config.hidden_size)
-    out = attention(x, cos, sin)
-    print("shape:", out.shape)
+    token_ids = torch.tensor([[1, 2, 3, 4, 5]])
+    scores = model(token_ids)
+    print("shape:", scores.shape)
 
-    changed = x.clone()
-    changed[0, 4] = torch.randn(config.hidden_size)
-    new_out = attention(changed, cos, sin)
-
-    print("tokens 0-3 same:", torch.allclose(out[0, :4], new_out[0, :4], atol=1e-5))
-    print("token 4 same:", torch.allclose(out[0, 4], new_out[0, 4], atol=1e-5))
+    total = sum(p.numel() for p in model.parameters())
+    print("parameters:", total)
 
 
 
