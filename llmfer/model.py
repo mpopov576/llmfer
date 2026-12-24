@@ -62,22 +62,53 @@ def apply_rope(x, cos, sin):
 
     return torch.cat([new_a, new_b], dim=-1)
 
+def attend(q, k, v):
+    head_dim = q.shape[-1]
+    seq_len = q.shape[-2]
+
+    scores = q @ k.transpose(-2, -1)
+    scores /= head_dim ** 0.5
+
+    allowed = torch.tril(torch.ones(seq_len, seq_len, device=q.device))
+    scores = scores.masked_fill(allowed == 0, float("-inf"))
+
+    weights = torch.softmax(scores, dim=-1)
+    return weights @ v
+
+class Attention(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.num_heads = config.num_heads
+        self.num_kv_heads = config.num_kv_heads
+        self.head_dim = config.hidden_size // config.num_heads
+
+        self.q_proj = nn.Linear(config.hidden_size, self.num_heads * self.head_dim, bias=False)
+        self.k_proj = nn.Linear(config.hidden_size, self.num_kv_heads * self.head_dim, bias=False)
+        self.v_proj = nn.Linear(config.hidden_size, self.num_kv_heads * self.head_dim, bias=False)
+        self.o_proj = nn.Linear(self.num_heads * self.head_dim, config.hidden_size, bias=False)
+
+    def forward(self, x):
+        batch, seq_len, hidden_size = x.shape
+
+        q = self.q_proj(x)
+        k = self.k_proj(x)
+        v = self.v_proj(x)
+
+        q = q.view(batch, seq_len, self.num_heads, self.head_dim)
+        k = k.view(batch, seq_len, self.num_kv_heads, self.head_dim)
+        v = v.view(batch, seq_len, self.num_kv_heads, self.head_dim)
+
+        q = q.transpose(1, 2)
+        k = k.transpose(1, 2)
+        v = v.transpose(1, 2)
+
+        print(q.shape, k.shape, v.shape)
 
 if __name__ == '__main__':
     config = ModelConfig()
-    cos, sin = build_rope(config, max_positions=100)
-
-    q = torch.randn(64)
-    k = torch.randn(64)
-
-    def score(q_pos, k_pos):
-        new_q = apply_rope(q, cos[q_pos], sin[q_pos])
-        new_k = apply_rope(k, cos[k_pos], sin[k_pos])
-        return (new_q @ new_k).item()
-
-    print("positions 2 and 5:  ", score(2, 5))
-    print("positions 10 and 13:", score(10, 13))
-    print("positions 2 and 50: ", score(2, 50))
+    attention = Attention(config)
+    x = torch.randn(1, 5, config.hidden_size)
+    attention(x)
 
 
 
