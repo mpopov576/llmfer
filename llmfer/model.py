@@ -88,7 +88,7 @@ class Attention(nn.Module):
         self.v_proj = nn.Linear(config.hidden_size, self.num_kv_heads * self.head_dim, bias=False)
         self.o_proj = nn.Linear(self.num_heads * self.head_dim, config.hidden_size, bias=False)
 
-    def forward(self, x, cos, sin):
+    def forward(self, x, cos, sin, cache=None):
         batch, seq_len, hidden_size = x.shape
 
         q = self.q_proj(x)
@@ -103,8 +103,15 @@ class Attention(nn.Module):
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
 
-        q = apply_rope(q, cos[:seq_len], sin[:seq_len])
-        k = apply_rope(k, cos[:seq_len], sin[:seq_len])
+        start = 0
+        if cache is not None:
+            start = cache.length()
+
+        q = apply_rope(q, cos[start:start + seq_len], sin[start:start + seq_len])
+        k = apply_rope(k, cos[start:start + seq_len], sin[start:start + seq_len])
+
+        if cache is not None:
+            k, v = cache.update(k, v)
 
         group_size = self.num_heads // self.num_kv_heads
         k = k.repeat_interleave(group_size, dim=1)
@@ -125,8 +132,8 @@ class Block(nn.Module):
         self.post_attention_layernorm = RMSNorm(config.hidden_size, config.norm_eps)
         self.mlp = MLP(config)
 
-    def forward(self, x, cos, sin):
-        x = x + self.self_attn(self.input_layernorm(x), cos, sin)
+    def forward(self, x, cos, sin, cache=None):
+        x = x + self.self_attn(self.input_layernorm(x), cos, sin, cache)
         x = x + self.mlp(self.post_attention_layernorm(x))
 
         return x
@@ -142,14 +149,17 @@ class Model(nn.Module):
         self.register_buffer('cos', cos, persistent=False)
         self.register_buffer('sin', sin, persistent=False)
 
-    def forward(self, token_ids):
+    def forward(self, token_ids, caches=None):
         x = self.embed_tokens(token_ids)
 
-        for layer in self.layers:
-            x = layer(x, self.cos, self.sin)
+        for i, layer in enumerate(self.layers):
+            cache = None
+            if caches is not None:
+                cache = caches[i]
+
+            x = layer(x, self.cos, self.sin, cache)
 
         x = self.norm(x)
-
         return x @ self.embed_tokens.weight.T
 
 
