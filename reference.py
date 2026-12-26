@@ -4,7 +4,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 MODEL_NAME = "HuggingFaceTB/SmolLM2-135M"
 
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-model = AutoModelForCausalLM.from_pretrained(MODEL_NAME)
+model = AutoModelForCausalLM.from_pretrained(MODEL_NAME, dtype=torch.float32)
 
 prompt = "The capital of France is"
 token_ids = tokenizer(prompt, return_tensors="pt").input_ids
